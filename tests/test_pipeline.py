@@ -18,6 +18,7 @@ committing it.
 """
 import ast
 import os
+import sys
 import re
 import shutil
 from pathlib import Path
@@ -64,7 +65,8 @@ def generated(workdir, name):
 
 def check_outputs(workdir, datadir):
     for name in OUTPUTS:
-        actual = generated(workdir, name).replace(str(datadir), PLACEHOLDER)
+        # The Python that runs the calibration check differs between machines.
+        actual = generated(workdir, name).replace(str(datadir), PLACEHOLDER).replace(sys.executable, '{PYTHON}')
         if os.environ.get('ATARI_UPDATE_EXPECTED'):
             EXPECTED.mkdir(exist_ok=True)
             (EXPECTED / name).write_text(actual)
@@ -224,7 +226,10 @@ def casa_calls(script):
     # (task, {argument: value}).
     calls = []
     for statement in ast.parse(script.read_text()).body:
-        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+        # Task calls, with or without keeping the result
+        # (fluxscale_result = fluxscale(...)).
+        if (isinstance(statement, (ast.Expr, ast.Assign)) and isinstance(statement.value, ast.Call)
+                and isinstance(statement.value.func, ast.Name)):
             call = statement.value
             calls.append((call.func.id, {k.arg: ast.literal_eval(k.value) for k in call.keywords}))
     return calls
