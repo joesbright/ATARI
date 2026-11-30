@@ -13,7 +13,7 @@ from atari import fix_scans
 from atari.calibrators import calibrator_problems, classify_field
 from atari.cli import input_kind, output_folder, parse_args, resolve_refant
 from atari.log import Progress, logger, run, run_parallel, setup_logging, setup_worker
-from atari.uvh5_files import (final_ms_name, find_converted_ms, find_fields, find_time_ids, flagging_jobs,
+from atari.uvh5_files import (final_ms_name, find_converted_ms, find_fields, find_time_ids, flagging_jobs, prepare_iers,
                               group_by_lo, read_lo)
 from atari.write_casa_scripts import channel_selection, write_flag_antennas, write_parallel_calibration
 import glob
@@ -150,6 +150,8 @@ def main(argv=None):
         # 61294_AT2026yeh.ms.
         final_ms = os.path.join(mydata, final_ms_name(mydata, args.calibrators))
 
+        # Before the workers fork, so they inherit an up-to-date table (#46).
+        prepare_iers()
         logger.info('Converting ' + str(len(timeIDs)) + ' scans to measurement sets...')
         progress = Progress(len(timeIDs), 'Converting scans')
         with multiprocessing.Pool(initializer=setup_worker, initargs=(logfile,)) as pool:
