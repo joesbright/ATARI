@@ -355,3 +355,28 @@ def test_missing_flux_calibrator_stops_before_conversion(tmp_path, monkeypatch, 
     assert 'No flux calibrator' in out
     assert 'Fields found: 0038+416, AT2026yeh' in out
     assert not list(data.glob('*.ms'))
+
+
+@pytest.mark.skipif(not UVH5.exists(), reason='tests/data/uvh5 is missing')
+def test_iers_table_is_ready_before_the_conversion_workers_start(tmp_path, monkeypatch):
+    # Issue #46: astropy's IERS table must be loaded and checked in the main
+    # process before the conversion pool forks, so the workers inherit it
+    # instead of all downloading a new one at once.
+    import atari.pipeline as pipeline
+    data = tmp_path / 'uvh5'
+    shutil.copytree(UVH5, data)
+    monkeypatch.chdir(tmp_path)
+    events = []
+    monkeypatch.setattr(pipeline, 'prepare_iers', lambda: events.append('iers') or True, raising=False)
+
+    class Stop(Exception):
+        pass
+
+    def pool(*args, **kwargs):
+        events.append('pool')
+        raise Stop
+
+    monkeypatch.setattr(pipeline.multiprocessing, 'Pool', pool)
+    with pytest.raises(Stop):
+        main([str(data), '--casapath', 'casa', '--refant', '3'])
+    assert events == ['iers', 'pool']

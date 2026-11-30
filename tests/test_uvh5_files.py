@@ -288,3 +288,26 @@ def test_flagging_jobs_fit_in_memory(sizes, available, expected):
     # free memory only for itself when it starts, so ATARI limits how many run
     # at once. Threads are not fixed: a job left running alone uses every core.
     assert uvh5_files.flagging_jobs(sizes, available) == expected
+
+
+def test_prepare_iers_loads_the_table_in_this_process(monkeypatch):
+    # Issue #46: the conversion workers inherit astropy's IERS table from the
+    # main process. If it is loaded (and checked for age, which converting a
+    # time does) only in the workers, a stale cached table makes every worker
+    # download a new one at once, and the downloads collide.
+    from astropy.utils import iers
+    monkeypatch.setattr(iers.IERS_Auto, 'iers_table', None)
+    assert uvh5_files.prepare_iers() is True
+    assert iers.IERS_Auto.iers_table is not None
+
+
+def test_prepare_iers_warns_instead_of_stopping(monkeypatch, caplog):
+    # Offline, the update fails; older observations still convert with the
+    # cached table, so warn rather than stop.
+    from astropy.utils import iers
+
+    def offline(*args, **kwargs):
+        raise ValueError('no network')
+    monkeypatch.setattr(iers.IERS_Auto, 'open', offline)
+    assert uvh5_files.prepare_iers() is False
+    assert 'IERS' in caplog.text and 'no network' in caplog.text

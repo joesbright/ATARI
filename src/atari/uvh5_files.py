@@ -5,6 +5,7 @@ import numpy as np
 from pyuvdata import UVData
 
 from atari.calibrators import classify_field, skip_field
+from atari.log import logger
 
 # Each LO is 672 MHz recorded as 7 tunings of 96 MHz, each in its own
 # LoX.CXXXX folder. A tuning's name is its first channel in 0.5 MHz
@@ -23,6 +24,27 @@ def _scans(mydata):
         field = '_'.join(parts[4:-1])
         if not skip_field(field):
             yield parts[1] + '_' + parts[2] + '_' + parts[3], field
+
+
+def prepare_iers():
+    """Load astropy's IERS table (Earth orientation, which pyuvdata needs to
+    read uvh5 times), and convert a time once, in this process (issue #46).
+    Converting a time runs astropy's check of the cached table's age, so a
+    stale table is replaced here, once. The conversion workers, forked from
+    this process, then inherit it; otherwise each worker would try to
+    download a new table at once, the downloads collide in the shared cache,
+    and the conversion fails. If the update fails (e.g. offline), warn and go
+    on: older observations still convert with the cached table."""
+    from astropy.time import Time
+    from astropy.utils import iers
+    try:
+        iers.IERS_Auto.open()
+        Time.now().ut1
+        return True
+    except Exception as error:
+        logger.warning("Could not load or update astropy's IERS table (" + str(error) + '); '
+                       'converting recent observations may fail.')
+        return False
 
 
 def find_time_ids(mydata):
