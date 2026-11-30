@@ -23,6 +23,7 @@ import re
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip('casacore', reason='python-casacore is not installed')
@@ -192,14 +193,21 @@ def add_second_flux_calibrator(ms, name='3C147'):
     # 3C147). Make such an observation from the test MS by adding a copy of
     # its 3c48 scan, renamed, after the last scan: enough to check which
     # fields atari-setup selects and what it writes, not to calibrate.
+    return add_copied_field(ms, 0, name)
+
+
+def add_copied_field(ms, from_field, name, dec_shift=0.0):
+    # A new field, a renamed copy of field from_field with its scan copied to
+    # 10 min after the last scan, and its position moved dec_shift degrees in
+    # declination. Returns the new field's ID.
     with table(str(ms), readonly=False, ack=False) as t:
         last = t.getcol('TIME').max()
-        scan = t.query('FIELD_ID == 0')
+        scan = t.query('FIELD_ID == ' + str(from_field))
         scan.copy(str(ms) + '_scan', deep=True).close()
         scan.close()
         copy = table(str(ms) + '_scan', readonly=False, ack=False)
         new_field = table(str(ms) + '/FIELD', ack=False).nrows()
-        shift = last - copy.getcol('TIME').min() + 600  # 10 min after the target
+        shift = last - copy.getcol('TIME').min() + 600
         copy.putcol('TIME', copy.getcol('TIME') + shift)
         copy.putcol('TIME_CENTROID', copy.getcol('TIME_CENTROID') + shift)
         copy.putcol('FIELD_ID', [new_field] * copy.nrows())
@@ -208,17 +216,74 @@ def add_second_flux_calibrator(ms, name='3C147'):
         copy.close()
     shutil.rmtree(str(ms) + '_scan')
     with table(str(ms) + '/FIELD', readonly=False, ack=False) as f:
+        old_source = f.getcell('SOURCE_ID', from_field)
         source_id = f.getcol('SOURCE_ID').max() + 1
-        f.copyrows(f, startrowin=0, nrow=1)
+        f.copyrows(f, startrowin=from_field, nrow=1)
         f.putcell('NAME', f.nrows() - 1, name)
         f.putcell('SOURCE_ID', f.nrows() - 1, source_id)
     with table(str(ms) + '/SOURCE', readonly=False, ack=False) as s:
-        rows = [i for i, sid in enumerate(s.getcol('SOURCE_ID')) if sid == 0]
+        rows = [i for i, sid in enumerate(s.getcol('SOURCE_ID')) if sid == old_source]
         for i in rows:
             s.copyrows(s, startrowin=i, nrow=1)
             s.putcell('NAME', s.nrows() - 1, name)
             s.putcell('SOURCE_ID', s.nrows() - 1, source_id)
+    if dec_shift:
+        move_field(ms, new_field, dec_shift)
     return new_field
+
+
+def move_field(ms, field, dec_shift):
+    # Move a field's position by dec_shift degrees in declination.
+    with table(str(ms) + '/FIELD', readonly=False, ack=False) as f:
+        for column in ['DELAY_DIR', 'PHASE_DIR', 'REFERENCE_DIR']:
+            direction = f.getcell(column, field)
+            direction[..., 1] += np.radians(dec_shift)
+            f.putcell(column, field, direction)
+
+
+def gain_calibrator_used(split):
+    # The gain calibrator a split's 1GC.py transfers the flux scale to.
+    calls = casa_calls(split.parent / '1GC.py')
+    return [a['transfer'] for task, a in calls if task == 'fluxscale'][0]
+
+
+@pytest.mark.skipif(not TEST_MS.exists(), reason='tests/data/master_ms.ms is missing')
+def test_each_target_uses_the_nearest_gain_calibrator(tmp_path, monkeypatch):
+    # Issue #19: every gain calibrator was accepted, so the last one in field
+    # order won. Add a second gain calibrator 30 degrees further from
+    # AT2026yeh than 0038+416, after it in field order.
+    ms = tmp_path / TEST_MS.name
+    shutil.copytree(TEST_MS, ms)
+    add_copied_field(ms, 1, '0119+321', dec_shift=-30)
+    monkeypatch.chdir(tmp_path)
+
+    main([str(ms), '--casapath', 'casa', '--refant', '3'])
+
+    splits = sorted(tmp_path.glob('*_spw[0-9]/*_spw[0-9].ms'))
+    assert splits
+    assert {tuple(gain_calibrator_used(split)) for split in splits} == {('0038+416',)}
+    log = (tmp_path / 'logs' / 'atari_setup.log').read_text()
+    pairings = [line for line in log.splitlines() if 'Gain calibrator for AT2026yeh' in line]
+    assert len(pairings) == 1 and '0038+416' in pairings[0] and 'away' in pairings[0]
+    assert 'WARNING' not in pairings[0]
+
+
+@pytest.mark.skipif(not TEST_MS.exists(), reason='tests/data/master_ms.ms is missing')
+def test_a_distant_gain_calibrator_is_warned_about(tmp_path, monkeypatch):
+    # The nearest gain calibrator more than MAX_GAIN_CAL_SEPARATION degrees
+    # away usually means the right one is not in the data.
+    from atari.pipeline import MAX_GAIN_CAL_SEPARATION
+    ms = tmp_path / TEST_MS.name
+    shutil.copytree(TEST_MS, ms)
+    move_field(ms, 1, -30)
+    monkeypatch.chdir(tmp_path)
+
+    main([str(ms), '--casapath', 'casa', '--refant', '3'])
+
+    log = (tmp_path / 'logs' / 'atari_setup.log').read_text()
+    warnings = [line for line in log.splitlines() if 'WARNING' in line and '0038+416' in line]
+    assert len(warnings) == 1 and 'AT2026yeh' in warnings[0]
+    assert str(MAX_GAIN_CAL_SEPARATION) in warnings[0]
 
 
 def casa_calls(script):

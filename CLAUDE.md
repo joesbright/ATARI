@@ -25,7 +25,7 @@ Dependencies:
 
 ## Tests
 
-`uv run pytest -rs` (158 tests). GitHub Actions (`.github/workflows/tests.yml`) runs them on ubuntu for Python 3.10 and 3.13; there the uvh5-route test is skipped. On an ATA node (e.g. comp-node9) all 158 run:
+`uv run pytest -rs` (160 tests). GitHub Actions (`.github/workflows/tests.yml`) runs them on ubuntu for Python 3.10 and 3.13; there the uvh5-route test is skipped. On an ATA node (e.g. comp-node9) all 160 run:
 
 ```bash
 ATARI_CASAPATH=/home/sonata/src/casa-6.6.0-20/bin/casa uv run pytest -rs
@@ -55,7 +55,7 @@ Flow:
      Every flux calibrator in the MS is used (tracks often have one at each end, e.g. 3C286 then 3C147, to calibrate the bandpass at both ends of a long track; issue #44): all are copied into each split, each gets its own `setjy` model, and G0/K0/B0/G1 are solved on all together (`field='3C286,3C147'`; K0 and B0 per scan, interpolated linearly in time; on 2026-10-27/11-06 p060 the bandpass shape changed by 1.5–4% rms in amplitude and ~2° in phase between the ends). B0 is normalised (`solnorm=True`), so it carries only the shape and G1 all the amplitude; otherwise each calibrator's model scale would be interpolated in time past `fluxscale`'s control. `fluxscale` takes all flux calibrators as references (it averages their gains). Each flux calibrator gets `applycal` with its own solutions and is imaged. Tables are named after them all (`3C286_3C147.G0`); with one flux calibrator only `solnorm=True` differs from before. Known limitation: `fluxscale` compares the reference gains with the gain calibrator's gains averaged over the whole track, so gain changes over a track (8–9% low in the first scan, a 10% step mid-track on 2026-11-06) bias the flux scale by a few percent; comparing with the neighbouring gain-calibrator scans would remove this.
    - Name substring-matched by `atari.calibrators.match_calibrators` against `src/atari/data/calibrator_names.dat` plus the optional `--calibrators` file → gain calibrator.
    - Anything else → target.
-   - Each target is paired with its nearest gain calibrator.
+   - Each target is paired with its nearest gain calibrator on the sky (issue #19: the last one in field order used to win). Schedules bookend each target with its gain calibrator, so this is also the nearest in time. The log gives the separation, and warns if it is over `MAX_GAIN_CAL_SEPARATION` = 15° (ours: 6.4–8.0°). A track with no gain calibrator stops at startup (`check_fields`).
    - `pipeline.check_fields` stops with an error if there is no flux or no gain calibrator. For uvh5 input it runs on the field names in the file names (`uvh5_files.find_fields`), before the conversion.
    - MS input: exact zeros are flagged in the given MS at the start (`pipeline.flag_zeros`).
    - `--refant` (required) is looked up in the final MS's ANTENNA table by `cli.resolve_refant`: all digits → index, otherwise name. CASA always gets the index.
