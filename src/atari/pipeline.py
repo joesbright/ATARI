@@ -15,7 +15,8 @@ from atari.cli import input_kind, output_folder, parse_args, resolve_refant
 from atari.log import Progress, logger, run, run_parallel, setup_logging, setup_worker
 from atari.uvh5_files import (final_ms_name, find_converted_ms, find_fields, find_time_ids, flagging_jobs, prepare_iers,
                               group_by_lo, read_lo)
-from atari.write_casa_scripts import channel_selection, write_flag_antennas, write_parallel_calibration
+from atari.write_casa_scripts import (channel_selection, deselect_antennas, write_flag_antennas,
+                                      write_parallel_calibration)
 import glob
 from functools import partial
 import multiprocessing
@@ -194,8 +195,8 @@ def main(argv=None):
             with open(script, 'w') as f:
                 f.write('concat(vis=' + str(by_lo[lo]) + ', concatvis=\'' + tmp[lo] + '\')')
                 if flagants != '':
-                    f.write('\nmstransform(vis=\'' + tmp[lo] + '\', outputvis=\'' + tmp2[lo] + '\', antenna=\'!'
-                            + flagants + '\', datacolumn=\'DATA\')')
+                    f.write('\nmstransform(vis=\'' + tmp[lo] + '\', outputvis=\'' + tmp2[lo] + '\', antenna=\''
+                            + deselect_antennas(flagants) + '\', datacolumn=\'DATA\')')
             jobs.append((lo, casa + script, os.path.join(logdir, 'casa_concat_' + lo + '.log'), [tmp[lo], work[lo]]))
         run_parallel(jobs, 'Combining the scans of each LO with CASA', len(los), cwd=logdir)
         # The converted per-scan, per-LO files are now all in the per-LO MSs
@@ -210,9 +211,25 @@ def main(argv=None):
         # Before aoflagger and the channel averaging, so zeros are never
         # averaged together with real data.
         with multiprocessing.Pool(len(los), initializer=setup_worker, initargs=(logfile,)) as pool:
-            fractions = pool.map(fix_scans.flag_zero_visibilities, [work[lo] for lo in los])
+            results = pool.map(fix_scans.flag_zeros_and_find_antennas, [work[lo] for lo in los])
+        fractions = [fraction for fraction, present, with_data in results]
         logger.info('Flagged the data that was exactly zero (dead antennas, feeds or LOs): '
                     + ', '.join(lo + ' ' + format(100 * f, '.1f') + '%' for lo, f in zip(los, fractions)))
+
+        # Antennas that recorded nothing at all (exact zeros in every LO,
+        # channel and correlation) are left out when averaging (issue #38):
+        # their data are all flagged anyway, and with N^2 baselines even two
+        # of 28 antennas are 13% of the data (2026-11-24 p060: 1k and 5e).
+        # Only antennas dead everywhere, so every LO keeps the same antennas;
+        # one with a dead feed or LO keeps its good data, its zeros flagged.
+        dead = sorted(set().union(*[present for f, present, w in results])
+                      - set().union(*[with_data for f, p, with_data in results]))
+        if dead:
+            logger.info('Antennas with no data in any LO, left out: ' + ', '.join(dead))
+        if args.refant in dead:
+            logger.error('Reference antenna ' + args.refant + ' recorded no data (exact zeros in every LO). '
+                         'Choose another with --refant.')
+            sys.exit(1)
 
         # As many aoflaggers at once as fit in memory. Threads are not fixed:
         # with -j set per job, the last LO kept a share of the cores while it
@@ -225,9 +242,12 @@ def main(argv=None):
         jobs = []
         for lo in los:
             script = os.path.join(outdir, 'avg_command_' + lo + '.py')
+            with table(work[lo] + '/ANTENNA', ack=False) as t:
+                leave_out = antenna_ids(t.getcol('NAME'), dead)
             with open(script, 'w') as f:
                 f.write('mstransform(vis=\'' + work[lo] + '\', outputvis=\'' + avg[lo]
-                        + '\', chanaverage=True, chanbin=' + chanbin + ' , datacolumn=\'DATA\')')
+                        + '\', chanaverage=True, chanbin=' + chanbin + ' , datacolumn=\'DATA\''
+                        + (', antenna=\'' + deselect_antennas(leave_out) + '\'' if leave_out else '') + ')')
             jobs.append((lo, casa + script, os.path.join(logdir, 'casa_average_' + lo + '.log'), [avg[lo]]))
         run_parallel(jobs, 'Averaging the channels of each LO with CASA', len(los), cwd=logdir)
         remove(*work.values())

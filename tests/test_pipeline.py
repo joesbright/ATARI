@@ -366,6 +366,111 @@ def test_two_flux_calibrators_are_both_used(tmp_path, monkeypatch):
     assert not problems, '\n'.join(problems)
 
 
+def zero_antenna(data, name, los=('LoA', 'LoB', 'LoC', 'LoD')):
+    # Make antenna `name` record nothing (exact zeros, as the ATA recorder
+    # writes for a dead antenna) in the given LOs of every scan.
+    import h5py
+    for path in data.glob('uvh5_*/Lo?.C*/*.uvh5'):
+        if path.parent.name[:3] not in los:
+            continue
+        with h5py.File(path, 'r+') as h:
+            names = [n.decode() for n in h['Header/antenna_names'][()]]
+            number = h['Header/antenna_numbers'][()][names.index(name)]
+            rows = (h['Header/ant_1_array'][()] == number) | (h['Header/ant_2_array'][()] == number)
+            vis = h['Data/visdata'][()]
+            vis[rows] = 0
+            h['Data/visdata'][...] = vis
+
+
+def antennas_with_rows(ms):
+    # The names of the antennas that appear in any row of an MS.
+    with table(str(ms) + '/ANTENNA', ack=False) as t:
+        names = t.getcol('NAME')
+    with table(str(ms), ack=False) as t:
+        used = set(t.getcol('ANTENNA1')) | set(t.getcol('ANTENNA2'))
+    return {names[i] for i in used}
+
+
+needs_casa_and_aoflagger = pytest.mark.skipif(
+    CASA is None or shutil.which('aoflagger') is None,
+    reason='needs CASA and aoflagger (set ATARI_CASAPATH if casa is an alias)')
+
+
+@needs_casa_and_aoflagger
+def test_antenna_with_no_data_in_any_lo_is_left_out(tmp_path, monkeypatch):
+    # Issue #38: dead antennas (exact zeros in every LO and polarisation) went
+    # through every step only to be flagged; with N^2 baselines even two of 28
+    # are 13% of the data. Leave them out when averaging, and say so.
+    data = tmp_path / 'uvh5'
+    shutil.copytree(UVH5, data)
+    zero_antenna(data, '1e')
+    monkeypatch.chdir(tmp_path)
+
+    main([str(data), '--casapath', CASA, '--refant', '1c'])
+
+    final = next(data.glob('*_*.ms'))
+    assert antennas_with_rows(final) == {'1b', '1c', '1d', '1f', '1g'}
+    for split in data.glob('*_spw[0-9]/*_spw[0-9].ms'):
+        assert '1e' not in antennas_with_rows(split)
+    log = (data / 'logs' / 'atari_setup.log').read_text()
+    left_out = [line for line in log.splitlines() if 'no data' in line and 'left out' in line]
+    assert len(left_out) == 1 and '1e' in left_out[0]
+    # The reference antenna is still the one asked for, by name.
+    with table(str(final) + '/ANTENNA', ack=False) as t:
+        names = list(t.getcol('NAME'))
+    refant = [a['refant'] for task, a in casa_calls(next(data.glob('*_spw0/1GC.py'))) if task == 'gaincal'][0]
+    assert names[int(refant)] == '1c'
+
+
+@needs_casa_and_aoflagger
+def test_antenna_with_data_in_only_one_lo_is_kept(tmp_path, monkeypatch):
+    # Only antennas with no data anywhere are left out: one that recorded in
+    # a single LO keeps it (its zeros elsewhere are flagged as before).
+    data = tmp_path / 'uvh5'
+    shutil.copytree(UVH5, data)
+    zero_antenna(data, '1e', los=('LoA', 'LoB', 'LoC'))
+    monkeypatch.chdir(tmp_path)
+
+    main([str(data), '--casapath', CASA, '--refant', '1c'])
+
+    final = next(data.glob('*_*.ms'))
+    assert '1e' in antennas_with_rows(final)
+    assert 'left out' not in (data / 'logs' / 'atari_setup.log').read_text()
+
+
+@needs_casa_and_aoflagger
+def test_flagants_removes_the_antennas_completely(tmp_path, monkeypatch):
+    # mstransform(antenna='!N') only removes antenna N's cross-correlations;
+    # its autocorrelations stayed, so --flagants antennas were still in the
+    # data (found while working on issue #38).
+    data = tmp_path / 'uvh5'
+    shutil.copytree(UVH5, data)
+    monkeypatch.chdir(tmp_path)
+
+    main([str(data), '--casapath', CASA, '--refant', '1c', '--flagants', '1b,1e'])
+
+    final = next(data.glob('*_*.ms'))
+    assert antennas_with_rows(final) == {'1c', '1d', '1f', '1g'}
+
+
+@needs_casa_and_aoflagger
+def test_dead_reference_antenna_stops_before_flagging(tmp_path, monkeypatch):
+    # A reference antenna with no data can't be used: stop with a clear
+    # message before the slow flagging and averaging, not after.
+    data = tmp_path / 'uvh5'
+    shutil.copytree(UVH5, data)
+    zero_antenna(data, '1c')
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(SystemExit):
+        main([str(data), '--casapath', CASA, '--refant', '1c'])
+
+    log = (data / 'logs' / 'atari_setup.log').read_text()
+    errors = [line for line in log.splitlines() if 'ERROR' in line]
+    assert any('1c' in line and 'no data' in line and '--refant' in line for line in errors), errors
+    assert not (data / 'logs' / 'aoflagger_LoA.log').exists()
+
+
 @pytest.mark.skipif(CASA is None or shutil.which('aoflagger') is None,
                     reason='needs CASA and aoflagger (set ATARI_CASAPATH if casa is an alias)')
 def test_setup_from_uvh5(tmp_path, monkeypatch, capfd):

@@ -320,6 +320,16 @@ def write_parallel_calibration(scripts, casapath, logdir, script_name, jobs, pyt
         f.write('\n'.join(lines) + '\n')
 
 
+def deselect_antennas(ids):
+    # A CASA antenna selection that leaves out every row of the antennas with
+    # these indices (comma-separated). In CASA 6.6, '!N' removes only antenna
+    # N's cross-correlations and '!N&&&' only its autocorrelation, so both are
+    # needed (checked with mstransform on the test data, 2026-11-30). Indices,
+    # not names: CASA reads ATA names such as 1e as numbers.
+    ids = [i for i in str(ids).split(',') if i]
+    return '!' + ','.join(ids) + ''.join(';!' + i + '&&&' for i in ids)
+
+
 def write_flag_antennas(vis, antenna, script_name):
 
     f = open(script_name, 'a')

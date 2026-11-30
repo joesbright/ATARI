@@ -250,3 +250,16 @@ def test_parallel_calibration_runs_splits_together_and_reports_failures(tmp_path
     assert result.returncode != 0
     failed = [line for line in result.stdout.splitlines() if line.startswith('FAILED')]
     assert len(failed) == 1 and 'broken_spw2' in failed[0]
+
+
+@pytest.mark.parametrize('ids, selection', [
+    ('5', '!5;!5&&&'),
+    ('2,5', '!2,5;!2&&&;!5&&&'),
+])
+def test_antenna_deselection_removes_cross_and_autocorrelations(ids, selection):
+    # In CASA 6.6, '!N' removes only antenna N's cross-correlations and
+    # '!N&&&' only its autocorrelation, so both are needed (checked with
+    # mstransform on the test data, 2026-11-30). Indices, not names: CASA
+    # reads ATA names such as 1e as numbers.
+    assert write_casa_scripts.deselect_antennas(ids) == selection
+
