@@ -89,6 +89,14 @@ def parallel_file_conversion(timeID, mydata):
     return '_'.join(os.path.basename(folder.rstrip('/')).split('_')[4:-1])
 
 
+# A target's nearest gain calibrator further than this (degrees) is warned
+# about: it usually means the intended one is missing from the data or named
+# unexpectedly. In the 2026-09 to 11 tracks ours were 6.4-8.0 deg away
+# (AT2026yeh: 0038+416 6.4, 0119+321 7.1; VTJ1906+0849: 1922+155 7.8;
+# VTJ0647+0422: 0656-033 8.0).
+MAX_GAIN_CAL_SEPARATION = 15
+
+
 def check_fields(names, extra_calibrators):
     # Stop if calibration is impossible, before any slow steps.
     problems = calibrator_problems(names, extra_calibrators)
@@ -321,18 +329,31 @@ def main(argv=None):
     ordered_pcal_fields = []
     fcal_field = []
 
+    def position(key):
+        return SkyCoord(str(field_ras[key][0]) + ' ' + str(field_decs[key][1]), unit=(u.rad, u.rad))
+
+    # Each target is calibrated with the gain calibrator nearest to it on the
+    # sky (issue #19: every gain calibrator used to be accepted, so the last
+    # in field order won). Schedules bookend each target's scans with its
+    # gain calibrator, so this is also the nearest in time. check_fields
+    # has already stopped if there is no gain calibrator at all.
+    gain_keys = [key for key in fields if fields[key][1] == 'PHASE_CAL']
     for key in fields:
         if fields[key][1] == 'TARGET':
-            source_skycoords = SkyCoord(str(field_ras[key][0]) + ' ' + str(field_decs[key][1]), unit=(u.rad, u.rad))
-            for key2 in fields:
-                separation = np.inf
-                if fields[key2][1] == 'PHASE_CAL':
-                    phase_skycoords = SkyCoord(str(field_ras[key2][0]) + ' ' + str(field_decs[key2][1]), unit=(u.rad, u.rad))
-                    if source_skycoords.separation(phase_skycoords).deg < separation:
-                        separation = source_skycoords.separation(phase_skycoords).deg
-                        logger.info('Gain calibrator for ' + fields[key][0] + ': ' + fields[key2][0])
-                        ordered_target_fields.append(fields[key][0])
-                        ordered_pcal_fields.append(key2)
+            target = position(key)
+            separations = [target.separation(position(key2)).deg for key2 in gain_keys]
+            nearest = int(np.argmin(separations))
+            separation = separations[nearest]
+            gain_name = fields[gain_keys[nearest]][0]
+            logger.info('Gain calibrator for ' + fields[key][0] + ': ' + gain_name
+                        + ' (' + format(separation, '.1f') + ' deg away)')
+            if separation > MAX_GAIN_CAL_SEPARATION:
+                logger.warning('The nearest gain calibrator to ' + fields[key][0] + ', ' + gain_name + ', is '
+                               + format(separation, '.1f') + ' deg away (more than ' + str(MAX_GAIN_CAL_SEPARATION)
+                               + ' deg): check that the right gain calibrator is in the data and named as '
+                               'expected; a distant one calibrates the target poorly.')
+            ordered_target_fields.append(fields[key][0])
+            ordered_pcal_fields.append(gain_keys[nearest])
         if fields[key][1] == 'FLUX_CAL':
             fcal_field.append(key)
     # Every flux calibrator is used (a track often has one at each end;
