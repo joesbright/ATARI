@@ -128,6 +128,26 @@ def test_deep_image_combines_all_measurement_sets(tmp_path):
     assert command[-2:] == ['/obs/a.ms', '/obs/b.ms']
 
 
+def test_deep_image_gives_each_option_once_with_the_per_field_cleaning(tmp_path):
+    # Issue #54: the deep command passed -auto-threshold 5 and then 1; WSClean
+    # keeps the last, so the 5 did nothing. Each option should appear once, and
+    # the deep image should clean like the per-field images.
+    deep, single = tmp_path / 'deep.sh', tmp_path / 'single.sh'
+    fgc.deep_image(['/obs/a.ms', '/obs/b.ms'], 2, str(deep), 4096, 1.5,
+                   '/obs/DEEP_IMAGE/', 'target')
+    fgc.image_all_fields('/obs/a.ms', 2, 0, 1, 'target', '3c286', '1331+305',
+                         str(single), 4096, 1.5, '/obs/IMAGES/')
+
+    deep_command = deep.read_text().split()
+    single_command = [line for line in single.read_text().splitlines()
+                      if not line.startswith('#')][0].split()
+    options = [word for word in deep_command if word.startswith('-')]
+    assert len(options) == len(set(options)), options
+    for option in ['-auto-mask', '-auto-threshold']:
+        assert (deep_command[deep_command.index(option) + 1]
+                == single_command[single_command.index(option) + 1])
+
+
 def test_per_field_and_deep_images_use_the_same_weighting():
     # Chosen from a robust sweep on 2026-09-18 p060 (0.3-1.3 in steps of 0.1):
     # 0.7 was within 0-2.6% of the lowest noise at 3, 5 and 7 GHz; 0.5 was

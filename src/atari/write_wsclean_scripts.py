@@ -76,7 +76,6 @@ def write_deep_image(vislist,
     args += '-weight briggs ' + str(BRIGGS_ROBUST) + ' '
     args += '-mgain 0.7 '
     args += '-local-rms '
-    args += '-auto-threshold 5 '
     args += '-auto-mask 5 '
     args += '-auto-threshold 1 '
     args += '-multiscale '
