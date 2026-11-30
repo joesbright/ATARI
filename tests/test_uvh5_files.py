@@ -154,6 +154,43 @@ def test_tunings_missing_from_the_whole_observation_are_filled_with_flags():
     assert np.all(lod.nsample_array[:, 32:96] == 0)
 
 
+def test_integrations_with_negative_nsample_are_flagged_and_reported(caplog):
+    # Issue #20: the recorder writes nsample ~ -1.2e12 for the first
+    # integration of a track (3c48's here, in every tuning and LO). pyuvdata
+    # turned that into a negative WEIGHT and a NaN SIGMA, and the integration
+    # was lost later without a word. Flag it when reading, and say so.
+    import logging
+    from pyuvdata import UVData
+    scan = UVH5 / 'uvh5_61317_11988_5522216_3c48_0001'
+    files = uvh5_files.find_tuning_files(str(scan) + '/', 'LoA')
+    raw = UVData()
+    raw.read(files, fix_old_proj=False)
+    bad = (raw.nsample_array < 0).any(axis=(1, 2))
+    first = raw.time_array == raw.time_array.min()
+    assert np.array_equal(bad, first)  # the test data has the problem
+
+    caplog.set_level(logging.INFO, logger='atari')
+    loa = uvh5_files.read_lo(str(scan) + '/', 'LoA')
+
+    assert loa.flag_array[first].all()
+    assert np.all(loa.nsample_array[first] == 0)
+    assert (loa.nsample_array >= 0).all()
+    # Every other integration is untouched.
+    assert np.array_equal(loa.flag_array[~first], raw.flag_array[~first])
+    assert np.array_equal(loa.nsample_array[~first], raw.nsample_array[~first])
+    assert np.array_equal(loa.data_array, raw.data_array)
+    assert 'uvh5_61317_11988_5522216_3c48_0001 LoA' in caplog.text
+    assert '1 of 3 integrations' in caplog.text
+
+
+def test_scans_without_negative_nsample_are_left_alone(caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger='atari')
+    loa = uvh5_files.read_lo(str(UVH5 / SCAN) + '/', 'LoA')
+    assert (loa.nsample_array > 0).all()
+    assert 'nsample' not in caplog.text
+
+
 def test_tuning_dropped_partway_through_is_filled_with_flags(tmp_path):
     # Issue #11: a recording node dropping out partway through leaves one
     # scan without a tuning the others have. CASA then made a new spectral

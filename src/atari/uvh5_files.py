@@ -164,4 +164,25 @@ def read_lo(folder, lo):
             uvd += fill
         uvd.reorder_freqs(channel_order='freq')
 
+    flag_negative_nsample(uvd, os.path.basename(os.path.normpath(folder)) + ' ' + lo)
     return uvd
+
+
+def flag_negative_nsample(uvd, name):
+    # Issue #20: the recorder writes nsample ~ -1.2e12 for the first
+    # integration of a track (seen in 17 of 20 tracks, 2026-09 to 11),
+    # probably because its sample counter isn't set yet, so the integration
+    # may be only partly accumulated. Don't trust it: flag every sample with
+    # a negative nsample and set nsample to 0 (as for filled tunings), so
+    # pyuvdata doesn't write a negative WEIGHT and a NaN SIGMA. Report it,
+    # since otherwise the only sign is a numpy warning from pyuvdata.
+    bad = uvd.nsample_array < 0
+    if not bad.any():
+        return
+    uvd.flag_array[bad] = True
+    uvd.nsample_array[bad] = 0
+    times = np.unique(uvd.time_array)
+    bad_times = np.unique(uvd.time_array[bad.any(axis=(1, 2))])
+    logger.info(name + ': flagged ' + str(len(bad_times)) + ' of ' + str(len(times))
+                + ' integrations (number ' + ', '.join(str(int(i) + 1) for i in np.searchsorted(times, bad_times))
+                + ') because the recorder wrote a negative nsample.')
