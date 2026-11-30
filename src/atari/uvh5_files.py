@@ -172,17 +172,20 @@ def flag_negative_nsample(uvd, name):
     # Issue #20: the recorder writes nsample ~ -1.2e12 for the first
     # integration of a track (seen in 17 of 20 tracks, 2026-09 to 11),
     # probably because its sample counter isn't set yet, so the integration
-    # may be only partly accumulated. Don't trust it: flag every sample with
-    # a negative nsample and set nsample to 0 (as for filled tunings), so
-    # pyuvdata doesn't write a negative WEIGHT and a NaN SIGMA. Report it,
-    # since otherwise the only sign is a numpy warning from pyuvdata.
-    bad = uvd.nsample_array < 0
-    if not bad.any():
+    # may be only partly accumulated. Don't trust it: if any baseline, channel
+    # or polarisation of an integration has a negative nsample, flag the
+    # whole integration (every baseline, channel and polarisation) and set
+    # its nsample to 0 (as for filled tunings), so pyuvdata doesn't write a
+    # negative WEIGHT and a NaN SIGMA. Report it, since otherwise the only
+    # sign is a numpy warning from pyuvdata.
+    bad_rows = (uvd.nsample_array < 0).any(axis=(1, 2))
+    if not bad_rows.any():
         return
-    uvd.flag_array[bad] = True
-    uvd.nsample_array[bad] = 0
+    bad_times = np.unique(uvd.time_array[bad_rows])
+    rows = np.isin(uvd.time_array, bad_times)
+    uvd.flag_array[rows] = True
+    uvd.nsample_array[rows] = 0
     times = np.unique(uvd.time_array)
-    bad_times = np.unique(uvd.time_array[bad.any(axis=(1, 2))])
     logger.info(name + ': flagged ' + str(len(bad_times)) + ' of ' + str(len(times))
                 + ' integrations (number ' + ', '.join(str(int(i) + 1) for i in np.searchsorted(times, bad_times))
                 + ') because the recorder wrote a negative nsample.')

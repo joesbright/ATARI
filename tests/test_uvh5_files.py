@@ -183,6 +183,26 @@ def test_integrations_with_negative_nsample_are_flagged_and_reported(caplog):
     assert '1 of 3 integrations' in caplog.text
 
 
+def test_a_negative_nsample_anywhere_flags_the_whole_integration():
+    # Be conservative: if the recorder wrote a bad count for any baseline,
+    # channel or polarisation, don't trust anything from that integration.
+    from pyuvdata import UVData
+    uvd = UVData()
+    uvd.read(uvh5_files.find_tuning_files(str(UVH5 / SCAN) + '/', 'LoA'), fix_old_proj=False)
+    times = np.unique(uvd.time_array)
+    second = uvd.time_array == times[1]
+    row = np.flatnonzero(second)[0]
+    uvd.nsample_array[row, 5:10, 0] = -1
+    before = uvd.copy()
+
+    uvh5_files.flag_negative_nsample(uvd, 'test')
+
+    assert uvd.flag_array[second].all()
+    assert np.all(uvd.nsample_array[second] == 0)
+    assert np.array_equal(uvd.flag_array[~second], before.flag_array[~second])
+    assert np.array_equal(uvd.nsample_array[~second], before.nsample_array[~second])
+
+
 def test_scans_without_negative_nsample_are_left_alone(caplog):
     import logging
     caplog.set_level(logging.INFO, logger='atari')
