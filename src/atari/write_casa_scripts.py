@@ -1,4 +1,5 @@
 import os
+import sys
 import numpy as np
 
 
@@ -172,8 +173,40 @@ def write_fluxscale(vis, caltable, fluxtable, reference, transfer, script_name, 
     args += 'transfer=' + ''
     args += str(transfer) + ''
 
-    f.write('fluxscale(' + args + ')\n')
+    # Keep fluxscale's result (the gain calibrator's flux density and its
+    # error), which the calibration check needs (issue #52). It is False if
+    # fluxscale failed.
+    f.write('fluxscale_result = fluxscale(' + args + ')\n')
     f.close()
+
+
+def write_calibration_facts(vis, target, gain_cal, tables, script_name, outdir):
+    # The end of a split's 1GC.py: save what the calibration check
+    # (atari.calibration_check, issue #52) needs to rate the split, to
+    # <outdir>/calibration_facts.json: which calibration tables are missing,
+    # fluxscale's result, and how much of the target is flagged after
+    # calibration. If the script stops before this, the missing file itself
+    # marks the split as failed.
+    from atari.calibration_check import FACTS
+    lines = [
+        '# Facts for the calibration check (atari.calibration_check)',
+        'import json, os',
+        "target_flags = flagdata(vis='" + vis + "',mode='summary',field='" + str(target) + "')",
+        'calibration_facts = {',
+        "    'target': '" + str(target) + "',",
+        "    'gain_cal': '" + str(gain_cal) + "',",
+        "    'tables_missing': [t for t in " + repr([str(t) for t in tables])
+        + " if not os.path.isdir('" + outdir + "' + t)],",
+        "    'fluxscale': fluxscale_result,",
+        "    'target_flags': ({k: target_flags[k] for k in ('flagged', 'total')}",
+        "                     if isinstance(target_flags, dict) and 'total' in target_flags else None),",
+        '}',
+        "with open('" + outdir + FACTS + "', 'w') as facts_file:",
+        '    json.dump(calibration_facts, facts_file, indent=1,',
+        "              default=lambda x: x.tolist() if hasattr(x, 'tolist') else str(x))",
+    ]
+    with open(script_name, 'a') as f:
+        f.write('\n'.join(lines) + '\n')
 
 
 def write_applycal(vis, field, gaintable, gainfield, interp, calwt, script_name, outdir):
@@ -237,12 +270,17 @@ def write_statwt(vis, field, script_name):
     f.close()
 
 
-def write_parallel_calibration(scripts, casapath, logdir, script_name, jobs):
+def write_parallel_calibration(scripts, casapath, logdir, script_name, jobs, python=None, obsdir=None):
     # A bash script that runs each split's calibration script in its own CASA
     # process, `jobs` at a time (override with ATARI_JOBS). CASA's calibration
     # uses about one core (measured on comp-node9), so the splits are
     # calibrated together instead of one after another. Each writes its own
     # log in logdir; the script exits non-zero if any CASA process failed.
+    # python: the Python that has ATARI installed (default: this one), to run
+    # the calibration check at the end; obsdir: the folder holding the splits
+    # (default: the one above the first split).
+    python = python or sys.executable
+    obsdir = obsdir or os.path.dirname(os.path.dirname(scripts[0]))
     lines = [
         '#!/bin/bash',
         '# Calibrates every split in parallel: each <split>/1GC.py in its own CASA process,',
@@ -272,6 +310,10 @@ def write_parallel_calibration(scripts, casapath, logdir, script_name, jobs):
         'SPLITS',
         'status=$?',
         '[ $status -eq 0 ] && echo "All splits calibrated." || echo "Calibration failed for at least one split (see FAILED above)."',
+        '# Rate each split (OK, SUSPECT or FAILED; issue #52): CASA carries on when',
+        '# a task fails, so the exit status above does not catch a failed calibration.',
+        'echo',
+        "'" + python + "' -m atari.calibration_check '" + obsdir + "'",
         'exit $status',
     ]
     with open(script_name, 'w') as f:

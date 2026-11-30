@@ -15,8 +15,10 @@ def casa_calls(script):
     broken, so a successful parse is itself part of the test."""
     calls = []
     for node in ast.parse(script.read_text()).body:
-        # Only CASA task calls such as gaincal(...), not methods like tb.close().
-        if (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+        # Only CASA task calls such as gaincal(...), not methods like
+        # tb.close(); with or without keeping the result
+        # (fluxscale_result = fluxscale(...)).
+        if (isinstance(node, (ast.Expr, ast.Assign)) and isinstance(node.value, ast.Call)
                 and isinstance(node.value.func, ast.Name)):
             kwargs = {kw.arg: literal_or_source(kw.value) for kw in node.value.keywords}
             calls.append((node.value.func.id, kwargs))
@@ -48,7 +50,8 @@ def test_first_generation_calibration_recipe(tmp_path):
         'fluxscale',
         'applycal', 'applycal', 'applycal',  # flux cal, phase cal, target
         'flagdata', 'flagdata',
-        'statwt',                            # last: weights from the final calibrated data
+        'statwt',                            # weights from the final calibrated data
+        'flagdata',                          # last: summary of the target's flags, for the check (#52)
     ]
 
     for name, kwargs in calls:
@@ -64,15 +67,18 @@ def test_first_generation_calibration_recipe(tmp_path):
     # calibrated data, so noisy antennas count for less instead of equally
     # (2026-09-18 p060: image noise 8-36% lower, fluxes unchanged to 0.1%).
     # Target only: a bright calibrator's real signal would inflate the scatter.
-    name, kwargs = calls[-1]
+    name, kwargs = calls[-2]
     assert name == 'statwt'
     assert kwargs == {'vis': '/obs/target_spw0.ms', 'datacolumn': 'corrected', 'field': 'target'}
+    # After it, only a summary of the target's flags (which changes nothing),
+    # for the calibration check (issue #52).
+    assert calls[-1] == ('flagdata', {'vis': '/obs/target_spw0.ms', 'mode': 'summary', 'field': 'target'})
 
     # The first flagging runs before calibration, so on DATA (CASA's default);
     # the final flagging must look at the calibrated data, where antenna gain
     # and bandpass differences no longer hide outliers (2026-09-18 p060: image
     # noise 1.8-2.9x lower). It covers all fields, calibrators included.
-    flags = [kwargs for name, kwargs in calls if name == 'flagdata']
+    flags = [kwargs for name, kwargs in calls if name == 'flagdata' and kwargs.get('mode') != 'summary']
     assert [f['mode'] for f in flags] == ['elevation', 'tfcrop', 'rflag', 'tfcrop', 'rflag']
     assert [f.get('datacolumn') for f in flags] == [None, None, None, 'corrected', 'corrected']
     assert all('field' not in f for f in flags)
@@ -122,10 +128,20 @@ def test_deep_image_combines_all_measurement_sets(tmp_path):
     fgc.deep_image(['/obs/a.ms', '/obs/b.ms'], 2, str(script), 4096, 1.5,
                    '/obs/DEEP_IMAGE/', 'target')
 
-    command = script.read_text().split()
-    assert command[0] == 'wsclean'
+    command = wsclean_line(script)
     assert command[command.index('-weight') + 1:command.index('-weight') + 3] == ['briggs', '0.7']
-    assert command[-2:] == ['/obs/a.ms', '/obs/b.ms']
+    # The measurement sets are chosen when image_.sh runs, from those rated OK
+    # by the calibration check (issue #52; tested in test_calibration_check.py).
+    assert command[-1] == '$DEEP_MS'
+    check = [line for line in script.read_text().splitlines() if line.startswith('DEEP_MS=')][0]
+    assert check.endswith('--deep /obs/a.ms /obs/b.ms)')
+
+
+def wsclean_line(script):
+    # The words of the one wsclean command in a script.
+    lines = [line.split() for line in script.read_text().splitlines() if line.startswith('wsclean ')]
+    assert len(lines) == 1
+    return lines[0]
 
 
 def test_deep_image_gives_each_option_once_with_the_per_field_cleaning(tmp_path):
@@ -138,7 +154,7 @@ def test_deep_image_gives_each_option_once_with_the_per_field_cleaning(tmp_path)
     fgc.image_all_fields('/obs/a.ms', 2, 0, 1, 'target', '3c286', '1331+305',
                          str(single), 4096, 1.5, '/obs/IMAGES/')
 
-    deep_command = deep.read_text().split()
+    deep_command = wsclean_line(deep)
     single_command = [line for line in single.read_text().splitlines()
                       if not line.startswith('#')][0].split()
     options = [word for word in deep_command if word.startswith('-')]

@@ -24,4 +24,8 @@ xargs -P "$JOBS" -L 1 bash -c 'run_one "$0" "$1"' <<'SPLITS'
 SPLITS
 status=$?
 [ $status -eq 0 ] && echo "All splits calibrated." || echo "Calibration failed for at least one split (see FAILED above)."
+# Rate each split (OK, SUSPECT or FAILED; issue #52): CASA carries on when
+# a task fails, so the exit status above does not catch a failed calibration.
+echo
+'{PYTHON}' -m atari.calibration_check '{WORKDIR}'
 exit $status

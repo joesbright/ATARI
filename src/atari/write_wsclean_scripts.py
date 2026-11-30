@@ -1,3 +1,6 @@
+import os
+import sys
+
 # Briggs robust weighting for every image. Chosen from a sweep on 2026-09-18
 # p060 (28 antennas, after flagging the calibrated data and statwt; robust 0.3
 # to 1.3 in steps of 0.1): 0.7 was within 0-2.6% of the lowest noise at 3, 5
@@ -59,8 +62,17 @@ def write_deep_image(vislist,
                size,
                scale,
                outdir,
-               target_name):
-    
+               target_name,
+               python=None,
+               obsdir=None):
+    # The deep image combines the splits rated OK by the calibration check
+    # (atari.calibration_check, issue #52), chosen when image_.sh runs, after
+    # calibration: a split whose calibration failed would spoil it. python:
+    # the Python that has ATARI installed (default: this one); obsdir: the
+    # folder holding the splits (default: the one above the first split).
+    python = python or sys.executable
+    obsdir = obsdir or os.path.dirname(os.path.dirname(vislist[0]))
+
     f = open(script_name, 'a')
     args = 'wsclean '
     args += '-niter 50000 '
@@ -80,8 +92,18 @@ def write_deep_image(vislist,
     args += '-auto-threshold 1 '
     args += '-multiscale '
     args += '-multiscale-scales 0,3,9 '
-    args += ' '.join(vislist)
+    args += '$DEEP_MS'
 
-    f.write(args + '\n')    
-    
+    f.write('# Deep image of ' + str(target_name) + ': only the splits rated OK in '
+            + os.path.join(obsdir, 'calibration_summary.txt') + '\n')
+    f.write("DEEP_MS=$('" + python + "' -m atari.calibration_check '" + obsdir + "' --deep "
+            + ' '.join(vislist) + ')\n')
+    f.write('if [ -n "$DEEP_MS" ]; then\n')
+    f.write(args + '\n')
+    f.write('else\n')
+    f.write('echo "No split of ' + str(target_name) + ' was rated OK by the calibration check, '
+            'so there is no deep image."\n')
+    f.write('fi\n')
+    f.close()
+
     return None

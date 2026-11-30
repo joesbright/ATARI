@@ -87,6 +87,11 @@ def first_generation_calibration(myms,
     # visibilities by their measured noise (on 2026-09-18 p060 this lowered
     # the image noise a further 8-36%, with fluxes unchanged to 0.1%).
     write_casa_scripts.write_statwt(myms, target, script_name)
+    # Save what the calibration check needs (issue #52): CASA carries on when
+    # a task fails, so a failed calibration is only found by looking.
+    write_casa_scripts.write_calibration_facts(myms, target, phase_cal,
+                                               [G0_table, K0_table, B0_table, G1_table, flux_table],
+                                               script_name, outdir)
 
     return None
 
