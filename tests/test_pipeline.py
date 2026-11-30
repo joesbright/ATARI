@@ -358,7 +358,7 @@ def test_two_flux_calibrators_are_both_used(tmp_path, monkeypatch):
 
     image = (tmp_path / 'image_.sh').read_text()
     for split in splits:
-        line = re.search(r'^wsclean .*-name ' + re.escape(str(split.parent)) + r'/IMAGES/3C147_automask .*$',
+        line = re.search(r'^image .* wsclean .*-name ' + re.escape(str(split.parent)) + r'/IMAGES/3C147_automask .*$',
                          image, flags=re.M)
         if not line or ' -field ' + str(second) + ' ' not in line.group(0):
             problems.append(split.parent.name + ': 3C147 not imaged')

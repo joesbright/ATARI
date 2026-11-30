@@ -10,6 +10,7 @@ from atari import fgc as FGC
 import scipy as sp
 import math
 from atari import fix_scans
+from atari.write_wsclean_scripts import IMAGE_JOBS, write_imaging_header
 from atari.calibrators import calibrator_problems, classify_field
 from atari.cli import input_kind, output_folder, parse_args, resolve_refant
 from atari.log import Progress, logger, run, run_parallel, setup_logging, setup_worker
@@ -393,6 +394,8 @@ def main(argv=None):
 
     FGC.write_dependencies(gc_script)
     split_scripts = []
+    # image_.sh images the splits' fields several at a time (issue #41).
+    write_imaging_header(image_script, logdir)
 
     vislist = []
     for key in fields:
@@ -478,7 +481,8 @@ def main(argv=None):
 
     logger.info('Wrote 1GC_.sh, 1GC_.py and image_.sh in ' + outdir + '. Next: bash ' + gc_runner
                 + ' (calibrates the ' + str(len(split_scripts)) + ' splits in parallel; casa -c ' + gc_script
-                + ' does them one after another), then . ' + image_script)
+                + ' does them one after another), then bash ' + image_script
+                + ' (images ' + str(IMAGE_JOBS) + ' at a time; ATARI_IMAGE_JOBS overrides)')
 
 
 if __name__ == '__main__':

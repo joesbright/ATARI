@@ -122,11 +122,13 @@ def fake_wsclean(tmp_path):
 
 def run_deep_script(obs, tmp_path, vislist):
     script = tmp_path / 'image_.sh'
+    (obs / 'logs').mkdir(exist_ok=True)
+    write_wsclean_scripts.write_imaging_header(str(script), str(obs / 'logs'))
     write_wsclean_scripts.write_deep_image(vislist, 2, str(script), 2048, 2.0, str(obs) + '/DEEP_IMAGE/',
                                            'AT2026yeh', python=sys.executable, obsdir=str(obs))
     bin_dir, record = fake_wsclean(tmp_path)
     env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ['PATH'])
-    # image_.sh is meant to be sourced (. obs/image_.sh), so run it that way.
+    # Runs were started with . obs/image_.sh, so run it that way.
     result = subprocess.run(['bash', '-c', '. ' + str(script)], capture_output=True, text=True, env=env)
     return result, (record.read_text().split() if record.exists() else None)
 
