@@ -111,8 +111,7 @@ def test_image_all_fields_writes_one_wsclean_command_per_field(tmp_path):
     fgc.image_all_fields('/obs/target_spw0.ms', 2, 0, 1, 'target', '3c286', '1331+305',
                          str(script), 4096, 1.5, '/obs/IMAGES/')
 
-    commands = [line.split() for line in script.read_text().splitlines()
-                if not line.startswith('#')]
+    commands = wsclean_commands(script)
     assert len(commands) == 3
     for command, field, name in zip(commands, ['2', '0', '1'], ['target', '3c286', '1331+305']):
         assert command[0] == 'wsclean'
@@ -137,11 +136,22 @@ def test_deep_image_combines_all_measurement_sets(tmp_path):
     assert check.endswith('--deep /obs/a.ms /obs/b.ms)')
 
 
+def wsclean_commands(script):
+    # The words of every WSClean command in a script, from 'wsclean' on
+    # (image_.sh starts each line with its log and temporary folder).
+    commands = []
+    for line in script.read_text().splitlines():
+        words = line.split()
+        if 'wsclean' in words:
+            commands.append(words[words.index('wsclean'):])
+    return commands
+
+
 def wsclean_line(script):
-    # The words of the one wsclean command in a script.
-    lines = [line.split() for line in script.read_text().splitlines() if line.startswith('wsclean ')]
-    assert len(lines) == 1
-    return lines[0]
+    # The words of the one WSClean command in a script.
+    commands = wsclean_commands(script)
+    assert len(commands) == 1
+    return commands[0]
 
 
 def test_deep_image_gives_each_option_once_with_the_per_field_cleaning(tmp_path):
@@ -155,8 +165,7 @@ def test_deep_image_gives_each_option_once_with_the_per_field_cleaning(tmp_path)
                          str(single), 4096, 1.5, '/obs/IMAGES/')
 
     deep_command = wsclean_line(deep)
-    single_command = [line for line in single.read_text().splitlines()
-                      if not line.startswith('#')][0].split()
+    single_command = wsclean_commands(single)[0]
     options = [word for word in deep_command if word.startswith('-')]
     assert len(options) == len(set(options)), options
     for option in ['-auto-mask', '-auto-threshold']:
